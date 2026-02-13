@@ -1,0 +1,56 @@
+version: 0.2
+
+env:
+  variables:
+    AWS_REGION: us-east-1
+    IMAGE_REPO_NAME: microservice/customer-service
+    # In prod, set these in CodeBuild project/parameter store, not in git.
+    MAVEN_OPTS: "-Dmaven.repo.local=/root/.m2/repository"
+  parameter-store:
+  # Example: store these in SSM Parameter Store (SecureString)
+  # SONAR_TOKEN: "/ci/sonar/token"
+  # DOCKERHUB_PASSWORD: "/ci/dockerhub/password"
+
+phases:
+  install:
+    runtime-versions:
+      java: corretto17
+    commands:
+      - echo "Install phase - ensure tools exist"
+      - java -version
+      - mvn -version
+
+  pre_build:
+    commands:
+      - echo "Pre-build phase - resolve vars, login to ECR"
+      - ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+      - ECR_URI="${ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+      - COMMIT_SHA=$(echo "${CODEBUILD_RESOLVED_SOURCE_VERSION}" | cut -c 1-7)
+      - IMAGE_TAG="${COMMIT_SHA:-latest}"
+      - aws ecr get-login-password --region "${AWS_REGION}" | docker login --username AWS --password-stdin "${ECR_URI}"
+      - echo "ECR_URI=${ECR_URI}"
+      - echo "IMAGE_TAG=${IMAGE_TAG}"
+
+  build:
+    commands:
+      - echo "Build phase - test + build jar + docker image"
+      - mvn -B -DskipTests=false test
+      - mvn -B -DskipTests package
+      - docker build -t "${ECR_URI}/${IMAGE_REPO_NAME}:${IMAGE_TAG}" .
+      - docker tag "${ECR_URI}/${IMAGE_REPO_NAME}:${IMAGE_TAG}" "${ECR_URI}/${IMAGE_REPO_NAME}:latest"
+
+  post_build:
+    commands:
+      - echo "Post-build phase - push images + generate deploy artifact"
+      - docker push "${ECR_URI}/${IMAGE_REPO_NAME}:${IMAGE_TAG}"
+      - docker push "${ECR_URI}/${IMAGE_REPO_NAME}:latest"
+      # If deploying to ECS via CodePipeline, this file is commonly used:
+      - printf '[{"name":"customer-service","imageUri":"%s"}]' "${ECR_URI}/${IMAGE_REPO_NAME}:${IMAGE_TAG}" > imagedefinitions.json
+
+artifacts:
+  files:
+    - imagedefinitions.json
+
+cache:
+  paths:
+    - '/root/.m2/**/*'
