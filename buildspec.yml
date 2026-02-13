@@ -3,7 +3,7 @@ version: 0.2
 env:
   variables:
     AWS_REGION: us-east-1
-    IMAGE_REPO_NAME: microservice/customer-service
+    IMAGE_REPO_NAME: microservice-lab/customer-service
     MAVEN_OPTS: "-Dmaven.repo.local=/root/.m2/repository"
 
 phases:
